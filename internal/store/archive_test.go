@@ -2,6 +2,8 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -29,7 +31,7 @@ func TestListArchivedRoundtrip(t *testing.T) {
 		t.Fatalf("insert: %v", err)
 	}
 
-	// Archive the row directly (ArchiveStale only touches 30-day-old rows).
+	// Archive the row directly (ArchiveStale only touches old rows).
 	if _, err := s.db.Exec(
 		`UPDATE bookmarks SET is_archived = 1, archived_at = datetime('now') WHERE id = ?`, b.ID,
 	); err != nil {
@@ -148,7 +150,7 @@ func TestArchiveStaleWaitsForFirstSeen(t *testing.T) {
 		t.Fatalf("age stale row: %v", err)
 	}
 
-	n, err := s.ArchiveStale()
+	n, err := s.ArchiveStale(30)
 	if err != nil {
 		t.Fatalf("ArchiveStale: %v", err)
 	}
@@ -235,5 +237,159 @@ func TestSetPermanentQueuesSync(t *testing.T) {
 
 	if err := s.SetPermanent(9999, true); err != ErrNotFound {
 		t.Errorf("missing id err = %v, want ErrNotFound", err)
+	}
+}
+
+// ageRow sets a bookmark's created_at and first_seen_at to the given time.
+func ageRow(t *testing.T, s *Store, id int64, at time.Time) {
+	t.Helper()
+	v := at.UTC().Format(time.RFC3339)
+	if _, err := s.db.Exec(`UPDATE bookmarks SET created_at = ?, first_seen_at = ? WHERE id = ?`, v, v, id); err != nil {
+		t.Fatalf("age row: %v", err)
+	}
+}
+
+// archiveAt archives a bookmark with the given archived_at time.
+func archiveAt(t *testing.T, s *Store, id int64, at time.Time) {
+	t.Helper()
+	if _, err := s.db.Exec(`UPDATE bookmarks SET is_archived = 1, archived_at = ? WHERE id = ?`,
+		at.UTC().Format(time.RFC3339), id); err != nil {
+		t.Fatalf("archive row: %v", err)
+	}
+}
+
+// TestArchiveStaleUsesThreshold checks that only bookmarks at least the given
+// number of days old are archived, and pinned bookmarks never are.
+func TestArchiveStaleUsesThreshold(t *testing.T) {
+	s := openTestStore(t)
+	now := time.Now()
+
+	old, _ := s.Insert("https://example.com/old", "Old", "", nil)
+	young, _ := s.Insert("https://example.com/young", "Young", "", nil)
+	pinned, _ := s.Insert("https://example.com/pinned", "Pinned", "", nil)
+	ageRow(t, s, old.ID, now.AddDate(0, 0, -181))
+	ageRow(t, s, young.ID, now.AddDate(0, 0, -179))
+	ageRow(t, s, pinned.ID, now.AddDate(0, 0, -400))
+	if err := s.SetPermanent(pinned.ID, true); err != nil {
+		t.Fatalf("SetPermanent: %v", err)
+	}
+
+	n, err := s.ArchiveStale(180)
+	if err != nil {
+		t.Fatalf("ArchiveStale: %v", err)
+	}
+	if n != 1 {
+		t.Fatalf("archived %d, want 1", n)
+	}
+	archived, _ := s.ListArchived()
+	if len(archived) != 1 || archived[0].ID != old.ID {
+		t.Errorf("archived = %+v, want only the 181-day-old row", archived)
+	}
+
+	if _, err := s.ArchiveStale(0); err == nil {
+		t.Error("ArchiveStale(0) should fail")
+	}
+}
+
+// TestPurgeArchivedDeletesExpired checks that only bookmarks archived for at
+// least the given number of days are deleted, and that each deletion is
+// recorded for sync.
+func TestPurgeArchivedDeletesExpired(t *testing.T) {
+	s := openTestStore(t)
+	now := time.Now()
+
+	expired, _ := s.Insert("https://example.com/expired", "Expired", "", nil)
+	recent, _ := s.Insert("https://example.com/recent", "Recent", "", nil)
+	active, _ := s.Insert("https://example.com/active", "Active", "", nil)
+	ageRow(t, s, active.ID, now.AddDate(-3, 0, 0))
+	archiveAt(t, s, expired.ID, now.AddDate(0, 0, -366))
+	archiveAt(t, s, recent.ID, now.AddDate(0, 0, -364))
+	if err := s.ClearPendingChanges(); err != nil {
+		t.Fatalf("ClearPendingChanges: %v", err)
+	}
+
+	n, err := s.PurgeArchived(365)
+	if err != nil {
+		t.Fatalf("PurgeArchived: %v", err)
+	}
+	if n != 1 {
+		t.Fatalf("purged %d, want 1", n)
+	}
+
+	if _, err := s.GetByID(expired.ID); err != ErrNotFound {
+		t.Errorf("expired bookmark still present (err = %v)", err)
+	}
+	if _, err := s.GetByID(recent.ID); err != nil {
+		t.Errorf("recently archived bookmark was deleted: %v", err)
+	}
+	if _, err := s.GetByID(active.ID); err != nil {
+		t.Errorf("active bookmark was deleted: %v", err)
+	}
+
+	changes, err := s.ListPendingChanges()
+	if err != nil {
+		t.Fatalf("ListPendingChanges: %v", err)
+	}
+	if len(changes) != 1 || changes[0].Operation != "delete" || changes[0].BookmarkUUID != expired.UUID {
+		t.Fatalf("pending changes = %+v, want one delete for %s", changes, expired.UUID)
+	}
+	var p DeletePayload
+	if err := json.Unmarshal([]byte(changes[0].Payload), &p); err != nil || p.URL != expired.URL {
+		t.Errorf("delete payload = %q (%v), want url %q", changes[0].Payload, err, expired.URL)
+	}
+}
+
+// TestApplyArchivePolicy checks that zero ArchiveAfterDays turns the policy
+// off, and that a zero delete
+// period keeps archived bookmarks forever.
+func TestApplyArchivePolicy(t *testing.T) {
+	s := openTestStore(t)
+	now := time.Now()
+
+	stale, _ := s.Insert("https://example.com/stale", "Stale", "", nil)
+	expired, _ := s.Insert("https://example.com/expired", "Expired", "", nil)
+	ageRow(t, s, stale.ID, now.AddDate(0, 0, -200))
+	archiveAt(t, s, expired.ID, now.AddDate(-2, 0, 0))
+
+	// Off: nothing is archived or deleted, even the two-year-old archived row.
+	a, d, err := s.ApplyArchivePolicy(ArchivePolicy{ArchiveAfterDays: 0, DeleteAfterDays: 365})
+	if err != nil || a != 0 || d != 0 {
+		t.Fatalf("disabled policy = %d archived, %d deleted, %v; want 0, 0, nil", a, d, err)
+	}
+
+	// On, never delete: archives, keeps the old archived row.
+	a, d, err = s.ApplyArchivePolicy(ArchivePolicy{ArchiveAfterDays: 180, DeleteAfterDays: 0})
+	if err != nil || a != 1 || d != 0 {
+		t.Fatalf("keep-forever policy = %d archived, %d deleted, %v; want 1, 0, nil", a, d, err)
+	}
+	if _, err := s.GetByID(expired.ID); err != nil {
+		t.Errorf("archived bookmark deleted with DeleteAfterDays 0: %v", err)
+	}
+
+	// On with deletion: removes the two-year-old archived row.
+	a, d, err = s.ApplyArchivePolicy(ArchivePolicy{ArchiveAfterDays: 180, DeleteAfterDays: 365})
+	if err != nil || a != 0 || d != 1 {
+		t.Fatalf("delete policy = %d archived, %d deleted, %v; want 0, 1, nil", a, d, err)
+	}
+}
+
+// TestOpenSetsBusyTimeout checks the DSN pragma reaches the connection and
+// does not leak into the database file name.
+func TestOpenSetsBusyTimeout(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "bookmarks.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("database not created at %s: %v", path, err)
+	}
+	var ms int
+	if err := s.db.QueryRow(`PRAGMA busy_timeout`).Scan(&ms); err != nil {
+		t.Fatalf("read busy_timeout: %v", err)
+	}
+	if ms != 5000 {
+		t.Errorf("busy_timeout = %d, want 5000", ms)
 	}
 }

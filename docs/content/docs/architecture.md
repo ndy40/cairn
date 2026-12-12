@@ -177,7 +177,12 @@ When enabled, cairn automatically triggers a **push** after any write operation 
 
 ### Auto-archiving
 
-On every TUI startup (unless `disable_auto_archive` is set), `ArchiveStale()` archives bookmarks where `is_permanent = false`, `created_at <= NOW - 30 days`, and `first_seen_at <= NOW - 30 days`.
+Auto-archiving is off unless `auto_archive_days` is set. When it is, the TUI's `Init` runs `store.ApplyArchivePolicy` as a background `tea.Cmd`, so the list loads without waiting; an `archiveSweptMsg` reports the counts and reloads the list. The CLI and desktop app never run it. The policy has two steps:
+
+1. `ArchiveStale(days)` archives bookmarks where `is_permanent = false`, `created_at <= NOW - days`, and `first_seen_at <= NOW - days`.
+2. `PurgeArchived(days)` (skipped when `archive_delete_days` is `0`) deletes bookmarks whose `archived_at <= NOW - archive_delete_days`. Each deletion records a pending sync `delete`, exactly like `DeleteByID`, so the bookmark is not pulled back from the snapshot and is removed on other devices.
+
+Because the sweep writes from a background goroutine while the TUI can also write, the store opens SQLite with `busy_timeout(5000)` in the DSN, so concurrent writers wait instead of failing with `SQLITE_BUSY`.
 
 `first_seen_at` exists because sync restores a bookmark's original `created_at`, which can be much older than the moment it reached this device. Without it, bookmarks pulled from another device (or whose date sync corrected) would be archived on the next startup. Migration v5 backfilled it from each row's `created_at` at upgrade time; rows without it fall back to `created_at`.
 

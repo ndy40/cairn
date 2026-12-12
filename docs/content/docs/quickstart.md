@@ -96,15 +96,22 @@ cairn pin 42   # toggles pin on/off
 
 ## 8. Review and Restore Archived Bookmarks
 
-Cairn keeps your active list tidy by **auto-archiving** stale bookmarks: on
-TUI startup, any bookmark that isn't pinned is moved to the archive once it is
-older than 30 days **and** has been on this device for at least 30 days.
-Archiving never deletes a bookmark — it just hides it from the main list so you
-can review or bring it back later.
+Cairn can keep your active list tidy by **auto-archiving** stale bookmarks.
+It is off by default; turn it on by setting `auto_archive_days` (see
+[Auto-Archiving]({{< relref "/docs/configuration" >}}#auto-archiving)). When it
+is on, each TUI startup moves any bookmark that isn't pinned to the archive once
+it is at least `auto_archive_days` old **and** has been on this device for that
+long. Archiving hides a bookmark from the main list so you can review or bring
+it back later.
 
 The second condition matters with sync: a bookmark that arrives from another
 device keeps its original "added" date, which may be long ago, but it still
-gets 30 days in your active list on this device before it can be archived.
+gets the full period in your active list on this device before it can be
+archived.
+
+Bookmarks don't stay in the archive forever: once one has been archived for
+`archive_delete_days` (365 by default) it is deleted. Set `archive_delete_days`
+to `0` to keep archived bookmarks indefinitely.
 
 To browse the archive, launch the TUI and press `a`:
 
@@ -123,11 +130,13 @@ Each archived entry shows its domain and the date it was archived. Pressing `r`
 restores the selected bookmark: it clears the archive flag and date, moves the
 bookmark back into your active list, and removes it from the archive view. The
 restored bookmark appears in the main list immediately when you press `Esc`.
+It is still old, though, so the next startup archives it again — pin it to keep
+it in your list.
 
 To keep a bookmark from being auto-archived in the first place, pin it (see the
 previous step) — pinned bookmarks are treated as permanent and are never
-archived. To turn auto-archiving off entirely, see
-[Disable Auto-Archiving]({{< relref "/docs/configuration" >}}#disable-auto-archiving).
+archived. To turn auto-archiving off again, remove `auto_archive_days` or set
+it to `0`; see [Auto-Archiving]({{< relref "/docs/configuration" >}}#auto-archiving).
 
 ## 9. Check Configuration
 

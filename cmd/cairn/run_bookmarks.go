@@ -16,7 +16,7 @@ import (
 	"github.com/ndy40/cairn/internal/store"
 )
 
-func runTUI(dbPath string, disableAutoArchive bool) {
+func runTUI(dbPath string, policy store.ArchivePolicy) {
 	// US1: prerequisite check before opening the database or TUI.
 	result := display.CheckPrerequisites()
 	if result.ShouldBlock {
@@ -33,17 +33,8 @@ func runTUI(dbPath string, disableAutoArchive bool) {
 	}
 	defer func() { _ = s.Close() }()
 
-	// US5: archive stale bookmarks on every startup, unless disabled via config.
-	archiveCount := 0
-	if !disableAutoArchive {
-		archiveCount, err = s.ArchiveStale()
-		if err != nil {
-			// Non-fatal: log and continue.
-			_, _ = fmt.Fprintf(os.Stderr, "warning: archive check failed: %v\n", err)
-		}
-	}
-
-	app := model.New(s, archiveCount)
+	// The archive sweep runs in the background once the TUI has started.
+	app := model.New(s, policy)
 	p := tea.NewProgram(app, tea.WithAltScreen())
 	if _, err := p.Run(); err != nil {
 		fatalf(3, "TUI error: %v", err)

@@ -141,7 +141,8 @@ func cmdConfig(ctx cmdContext) {
 	if ctx.appCfg.DropboxAppKey != "" {
 		fmt.Println("CAIRN_DROPBOX_APP_KEY=(set)")
 	}
-	fmt.Printf("CAIRN_DISABLE_AUTO_ARCHIVE=%v\n", ctx.appCfg.DisableAutoArchive)
+	fmt.Printf("CAIRN_AUTO_ARCHIVE_DAYS=%d\n", ctx.appCfg.AutoArchiveDays)
+	fmt.Printf("CAIRN_ARCHIVE_DELETE_DAYS=%d\n", ctx.appCfg.ArchiveDeleteDays)
 }
 
 func cmdShow(ctx cmdContext) {
