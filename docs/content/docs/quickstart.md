@@ -129,9 +129,8 @@ cairn
 Each archived entry shows its domain and the date it was archived. Pressing `r`
 restores the selected bookmark: it clears the archive flag and date, moves the
 bookmark back into your active list, and removes it from the archive view. The
-restored bookmark appears in the main list immediately when you press `Esc`.
-It is still old, though, so the next startup archives it again — pin it to keep
-it in your list.
+restored bookmark appears in the main list immediately when you press `Esc`,
+and it gets the full `auto_archive_days` before it can be archived again.
 
 To keep a bookmark from being auto-archived in the first place, pin it (see the
 previous step) — pinned bookmarks are treated as permanent and are never
