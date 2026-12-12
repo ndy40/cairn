@@ -80,9 +80,10 @@ other devices too, even where auto-archiving is off.
 {{< /hint >}}
 
 You can review archived bookmarks and [restore]({{< relref "/docs/quickstart" >}}#8-review-and-restore-archived-bookmarks)
-them from the archive view (press `a` in the TUI). A restored bookmark is still
-old, so it will be archived again the next time the TUI starts — pin it (`p` in
-the TUI, or `cairn pin <id>`) to keep it in your list. Pinned bookmarks are
+them from the archive view (press `a` in the TUI). A restored bookmark counts as
+new again: it gets the full `auto_archive_days` in your list before it can be
+archived again, and its original "added" date is kept. To protect a bookmark
+permanently, pin it (`p` in the TUI, or `cairn pin <id>`) — pinned bookmarks are
 never archived.
 
 **Archive after six months, delete a year later** — add to `cairn.json`:

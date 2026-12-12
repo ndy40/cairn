@@ -184,7 +184,7 @@ Auto-archiving is off unless `auto_archive_days` is set. When it is, the TUI's `
 
 Because the sweep writes from a background goroutine while the TUI can also write, the store opens SQLite with `busy_timeout(5000)` in the DSN, so concurrent writers wait instead of failing with `SQLITE_BUSY`.
 
-`first_seen_at` exists because sync restores a bookmark's original `created_at`, which can be much older than the moment it reached this device. Without it, bookmarks pulled from another device (or whose date sync corrected) would be archived on the next startup. Migration v5 backfilled it from each row's `created_at` at upgrade time; rows without it fall back to `created_at`.
+`first_seen_at` exists because sync restores a bookmark's original `created_at`, which can be much older than the moment it reached this device. Without it, bookmarks pulled from another device (or whose date sync corrected) would be archived on the next startup. Migration v5 backfilled it from each row's `created_at` at upgrade time; rows without it fall back to `created_at`. `RestoreByID` resets `first_seen_at` to now, so a restored bookmark gets the full period again instead of being re-archived on the next startup; `created_at` is left untouched.
 
 ## Dependencies
 

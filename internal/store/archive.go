@@ -145,10 +145,14 @@ func (s *Store) ListArchived() ([]*Bookmark, error) {
 	return scanBookmarks(rows)
 }
 
-// RestoreByID moves an archived bookmark back to the active list.
+// RestoreByID moves an archived bookmark back to the active list. It also
+// resets first_seen_at to now, so the restored bookmark gets the full
+// auto-archive period again instead of being re-archived on the next sweep.
+// first_seen_at is local-only, so this does not alter the synced added date.
 func (s *Store) RestoreByID(id int64) error {
 	_, err := s.db.Exec(
-		`UPDATE bookmarks SET is_archived = 0, archived_at = NULL WHERE id = ?`, id,
+		`UPDATE bookmarks SET is_archived = 0, archived_at = NULL, first_seen_at = ? WHERE id = ?`,
+		time.Now().UTC().Format(time.RFC3339), id,
 	)
 	if err != nil {
 		return fmt.Errorf("restore bookmark: %w", err)

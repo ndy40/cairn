@@ -393,3 +393,33 @@ func TestOpenSetsBusyTimeout(t *testing.T) {
 		t.Errorf("busy_timeout = %d, want 5000", ms)
 	}
 }
+
+// TestRestoreIsNotReArchived checks that a restored bookmark is treated as new
+// by the sweep, while its synced added date is left alone.
+func TestRestoreIsNotReArchived(t *testing.T) {
+	s := openTestStore(t)
+	b, _ := s.Insert("https://example.com/restored", "Restored", "", nil)
+	old := time.Now().AddDate(-1, 0, 0)
+	ageRow(t, s, b.ID, old)
+
+	if n, err := s.ArchiveStale(180); err != nil || n != 1 {
+		t.Fatalf("ArchiveStale = %d, %v; want 1", n, err)
+	}
+	if err := s.RestoreByID(b.ID); err != nil {
+		t.Fatalf("RestoreByID: %v", err)
+	}
+	if n, err := s.ArchiveStale(180); err != nil || n != 0 {
+		t.Errorf("ArchiveStale after restore = %d, %v; want 0", n, err)
+	}
+
+	got, err := s.GetByID(b.ID)
+	if err != nil {
+		t.Fatalf("GetByID: %v", err)
+	}
+	if got.IsArchived || got.ArchivedAt != nil {
+		t.Errorf("bookmark still archived after restore: %+v", got)
+	}
+	if !got.CreatedAt.Equal(old.UTC().Truncate(time.Second)) {
+		t.Errorf("CreatedAt = %v, want unchanged %v", got.CreatedAt, old)
+	}
+}
