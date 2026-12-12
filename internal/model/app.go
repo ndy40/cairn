@@ -61,6 +61,7 @@ type App struct {
 	// Confirm-delete state.
 	deleteID    int64
 	deleteTitle string
+	cancelState AppState // state to resume when edit/delete is cancelled
 
 	// Edit state.
 	editModel     EditModel
@@ -306,6 +307,25 @@ func (a App) updateSearch(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		bm, cmd := a.browse.Update(msg)
 		a.browse = bm
 		return a, cmd
+	case "ctrl+e":
+		if sel := a.browse.selected(); sel != nil {
+			a.editModel = newEditModel(sel)
+			a.editID = sel.ID
+			a.editOrigURL = sel.URL
+			a.editOrigTitle = sel.Title
+			a.cancelState = StateSearch
+			a.state = StateEdit
+			return a, textinput.Blink
+		}
+		return a, nil
+	case "ctrl+d":
+		if sel := a.browse.selected(); sel != nil {
+			a.deleteID = sel.ID
+			a.deleteTitle = sel.Title
+			a.cancelState = StateSearch
+			a.state = StateConfirmDelete
+		}
+		return a, nil
 	default:
 		sm, cmd := a.srch.Update(msg)
 		a.srch = sm
@@ -439,6 +459,8 @@ func (a App) updateConfirmDelete(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "y", "enter":
 		id := a.deleteID
+		a.cancelState = StateBrowse
+		a.state = StateBrowse
 		return a, func() tea.Msg {
 			if _, err := a.store.DeleteByID(id); err != nil {
 				return deleteErrorMsg{err: err}
@@ -446,10 +468,18 @@ func (a App) updateConfirmDelete(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return bookmarkDeletedMsg{id: id}
 		}
 	case "n", "esc":
-		a.state = StateBrowse
+		a.state = a.takeCancelState()
 		return a, nil
 	}
 	return a, nil
+}
+
+// takeCancelState returns the state to resume when a modal is cancelled
+// (search if it was opened from search, otherwise browse) and resets it.
+func (a *App) takeCancelState() AppState {
+	st := a.cancelState
+	a.cancelState = StateBrowse
+	return st
 }
 
 func (a App) updateEdit(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -469,6 +499,7 @@ func (a App) updateEdit(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		origURL := a.editOrigURL
 		origTitle := a.editOrigTitle
 		titleChanged := title != origTitle
+		a.cancelState = StateBrowse
 		a.state = StateBrowse
 		return a, func() tea.Msg {
 			patch := store.BookmarkPatch{
@@ -495,7 +526,7 @@ func (a App) updateEdit(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return bookmarkUpdatedMsg{}
 		}
 	case "esc":
-		a.state = StateBrowse
+		a.state = a.takeCancelState()
 		return a, nil
 	default:
 		em, cmd := a.editModel.Update(msg)
@@ -588,7 +619,7 @@ func (a App) searchView() string {
 	} else {
 		listView = a.browse.View()
 	}
-	footer := footerStyle.Render("[Esc] Clear  [Enter] Open  [Ctrl+P] Add  [Ctrl+C] Quit")
+	footer := footerStyle.Render("[Esc] Clear  [Enter] Open  [Ctrl+E] Edit  [Ctrl+D] Delete  [Ctrl+P] Add  [Ctrl+C] Quit")
 	return bar + "\n" + listView + "\n" + footer
 }
 
@@ -649,7 +680,9 @@ func (a App) helpView() string {
 		"  Type       Filter in real time\n" +
 		"  Esc        Clear search, return to browse\n" +
 		"  Ctrl+A     Clear search term\n" +
-		"  Enter      Open selected result\n\n" +
+		"  Enter      Open selected result\n" +
+		"  Ctrl+E     Edit selected result\n" +
+		"  Ctrl+D     Delete selected result\n\n" +
 		"Add Mode\n" +
 		"  Tab        Next field (URL → Tags)\n" +
 		"  Enter      Save bookmark\n" +
