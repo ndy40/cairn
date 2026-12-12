@@ -30,7 +30,8 @@ All keys are optional. Example:
 {
   "db_path": "/path/to/bookmarks.db",
   "dropbox_app_key": "your-app-key",
-  "disable_auto_archive": false,
+  "auto_archive_days": 180,
+  "archive_delete_days": 365,
   "desktop_hotkey": "CmdOrCtrl+Shift+Space"
 }
 ```
@@ -41,51 +42,87 @@ All keys are optional. Example:
 |----------|---------------------|----------|-------------|
 | `db_path` | `CAIRN_DB_PATH` | `--db` | Path to the SQLite bookmark database |
 | `dropbox_app_key` | `CAIRN_DROPBOX_APP_KEY` | — | Dropbox app key for sync |
-| `disable_auto_archive` | `CAIRN_DISABLE_AUTO_ARCHIVE` | — | Set to `true` to stop auto-archiving stale bookmarks (default `false`) |
+| `auto_archive_days` | `CAIRN_AUTO_ARCHIVE_DAYS` | — | Archive bookmarks this many days old when the TUI starts. `0` (the default) turns [auto-archiving](#auto-archiving) off |
+| `archive_delete_days` | `CAIRN_ARCHIVE_DELETE_DAYS` | — | Delete bookmarks that have been in the archive this many days (default `365`). `0` keeps them forever. Only applies when `auto_archive_days` is set |
 | `desktop_hotkey` | `CAIRN_DESKTOP_HOTKEY` | — | [Desktop app]({{< relref "/docs/desktop-app" >}}#global-shortcut) global shortcut that brings the window forward (default `CmdOrCtrl+Shift+Space`; `off` disables it) |
 
-## Disable Auto-Archiving
+## Auto-Archiving
 
 {{< hint info >}}
-**Turn off automatic archiving.** Set `disable_auto_archive` to `true` in
-`cairn.json` (or export `CAIRN_DISABLE_AUTO_ARCHIVE=true`) to keep every
-bookmark in your main list indefinitely — Cairn will skip the 30-day
-archive sweep on startup.
+**Auto-archiving is off by default.** Cairn never archives or deletes a
+bookmark on its own unless you set `auto_archive_days`.
 {{< /hint >}}
 
-By default, Cairn keeps your active list tidy: on every TUI startup it
-auto-archives any bookmark that isn't pinned, is older than 30 days, and has
-been on this device for at least 30 days (so bookmarks that arrive through
-sync get 30 days locally, whatever their original date). Archived
-bookmarks are never deleted — you can review and [restore]({{< relref "/docs/quickstart" >}}#8-review-and-restore-archived-bookmarks)
-them from the archive view (press `a` in the TUI).
+Auto-archiving keeps your active list tidy. When it is on, every time the TUI
+starts Cairn does two things in the background:
 
-If you'd rather keep every bookmark in the main list indefinitely, disable
-auto-archiving.
+1. **Archives stale bookmarks.** A bookmark is moved to the archive when it
+   isn't pinned, is at least `auto_archive_days` old, and has been on this
+   device for at least that long. Bookmarks that arrive through sync get the
+   full period locally, whatever their original date.
+2. **Deletes expired archived bookmarks.** A bookmark that has been in the
+   archive for at least `archive_delete_days` is deleted permanently. Set
+   `archive_delete_days` to `0` to keep archived bookmarks forever.
 
-**Via the config file** — add to `cairn.json`:
+The TUI opens straight away while this runs; when it finishes the footer shows
+how many bookmarks were archived and deleted. The CLI and the desktop app never
+archive or delete anything — the sweep only runs when the TUI starts.
+
+| Setting | Default | `0` means |
+|---------|---------|-----------|
+| `auto_archive_days` | `0` | Auto-archiving off — nothing is archived **or deleted** |
+| `archive_delete_days` | `365` | Archived bookmarks are never deleted |
+
+{{< hint warning >}}
+**Deletions sync.** A bookmark deleted from the archive is deleted like any
+other: if you use [sync]({{< relref "/docs/sync" >}}), it is removed from your
+other devices too, even where auto-archiving is off.
+{{< /hint >}}
+
+You can review archived bookmarks and [restore]({{< relref "/docs/quickstart" >}}#8-review-and-restore-archived-bookmarks)
+them from the archive view (press `a` in the TUI). A restored bookmark is still
+old, so it will be archived again the next time the TUI starts — pin it (`p` in
+the TUI, or `cairn pin <id>`) to keep it in your list. Pinned bookmarks are
+never archived.
+
+**Archive after six months, delete a year later** — add to `cairn.json`:
 
 ```json
 {
-  "disable_auto_archive": true
+  "auto_archive_days": 180,
+  "archive_delete_days": 365
 }
 ```
 
-**Via an environment variable:**
+**Archive after six months, never delete:**
 
-```sh
-export CAIRN_DISABLE_AUTO_ARCHIVE=true
+```json
+{
+  "auto_archive_days": 180,
+  "archive_delete_days": 0
+}
 ```
 
-With this enabled, Cairn skips the archive check on startup and no bookmarks are
-moved to the archive. Bookmarks already in the archive stay there until you
-restore them; disabling auto-archiving does not un-archive anything, and you can
-still restore them manually. Pinning individual bookmarks (`p` in the TUI, or
-`cairn pin <id>`) remains an option if you only want to protect a few rather
-than turning the feature off entirely.
+**Via environment variables:**
 
-Verify the setting took effect with `cairn config` (see below); it prints
-`CAIRN_DISABLE_AUTO_ARCHIVE=true` when enabled.
+```sh
+export CAIRN_AUTO_ARCHIVE_DAYS=180
+export CAIRN_ARCHIVE_DELETE_DAYS=365
+```
+
+Values must be whole numbers of days, `0` or more. Anything else is replaced by
+the default and Cairn prints a warning. Turning auto-archiving off leaves
+bookmarks already in the archive where they are; you can still restore them.
+
+Verify your settings with `cairn config` (see below); it prints
+`CAIRN_AUTO_ARCHIVE_DAYS` and `CAIRN_ARCHIVE_DELETE_DAYS`.
+
+{{< hint info >}}
+**Upgrading from an earlier version?** `disable_auto_archive` has been
+removed. Archiving is now off unless `auto_archive_days` is set, so you can
+delete the old key; it is ignored if left in place. Earlier versions archived
+bookmarks after 30 days — set `"auto_archive_days": 30` to keep that.
+{{< /hint >}}
 
 ## Inspect Resolved Config
 

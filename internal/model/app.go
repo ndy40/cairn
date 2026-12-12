@@ -2,6 +2,7 @@ package model
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
@@ -32,6 +33,10 @@ type archivedBookmarksLoadedMsg struct{ bookmarks []*store.Bookmark }
 type bookmarkDeletedMsg struct{ id int64 }
 type bookmarkUpdatedMsg struct{}
 type deleteErrorMsg struct{ err error }
+type archiveSweptMsg struct {
+	archived, deleted int
+	err               error
+}
 type fetchSaveResultMsg struct {
 	fetchErr bool
 	isDup    bool
@@ -51,7 +56,8 @@ type App struct {
 	add     AddModel
 	archive ArchiveModel
 
-	startupArchiveCount int
+	// archivePolicy is applied once, in the background, when the TUI starts.
+	archivePolicy store.ArchivePolicy
 
 	// All bookmarks in memory (source of truth for searching).
 	allBookmarks    []*store.Bookmark
@@ -76,25 +82,28 @@ type App struct {
 	showHelp bool
 }
 
-// New creates a new App model with the given store and startup archive count.
-func New(s *store.Store, archiveCount int) App {
-	app := App{
-		store:               s,
-		state:               StateBrowse,
-		browse:              newBrowseModel(),
-		add:                 newAddModel(),
-		archive:             newArchiveModel(),
-		startupArchiveCount: archiveCount,
+// New creates a new App model with the given store and archive policy. The
+// policy is applied in the background once the TUI has started.
+func New(s *store.Store, policy store.ArchivePolicy) App {
+	return App{
+		store:         s,
+		state:         StateBrowse,
+		browse:        newBrowseModel(),
+		add:           newAddModel(),
+		archive:       newArchiveModel(),
+		archivePolicy: policy,
 	}
-	if archiveCount > 0 {
-		app.footerMsg = fmt.Sprintf("%d bookmark(s) archived", archiveCount)
-	}
-	return app
 }
 
-// Init loads bookmarks from the store on startup.
+// Init loads bookmarks from the store and, when auto-archiving is on, then
+// runs the archive sweep in the background. The sweep is sequenced after the
+// first load so that load can never land after (and overwrite) the reload the
+// sweep triggers.
 func (a App) Init() tea.Cmd {
-	return loadBookmarks(a.store)
+	if a.archivePolicy.ArchiveAfterDays <= 0 {
+		return loadBookmarks(a.store)
+	}
+	return tea.Sequence(loadBookmarks(a.store), sweepArchive(a.store, a.archivePolicy))
 }
 
 // Update handles all incoming messages.
@@ -111,8 +120,27 @@ func (a App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case bookmarksLoadedMsg:
 		a.allBookmarks = msg.bookmarks
-		a.browse.load(applyTagFilter(msg.bookmarks, a.activeTagFilter))
+		if a.state == StateSearch {
+			// Keep the user's search results rather than resetting the list.
+			a.browse.load(a.twoStageSearch(a.srch.term()))
+		} else {
+			a.browse.load(applyTagFilter(msg.bookmarks, a.activeTagFilter))
+		}
 		return a, nil
+
+	case archiveSweptMsg:
+		if msg.err != nil {
+			a.footerMsg = "Archive check failed: " + msg.err.Error()
+			return a, nil
+		}
+		if msg.archived == 0 && msg.deleted == 0 {
+			return a, nil
+		}
+		a.footerMsg = sweepSummary(msg.archived, msg.deleted)
+		if a.state == StateArchive {
+			return a, tea.Batch(loadBookmarks(a.store), loadArchivedBookmarks(a.store))
+		}
+		return a, loadBookmarks(a.store)
 
 	case fetchSaveResultMsg:
 		switch {
@@ -717,6 +745,26 @@ func openBookmarkCmd(s *store.Store, b *store.Bookmark) tea.Cmd {
 		}
 		return loadBookmarks(s)()
 	}
+}
+
+// sweepArchive applies the archive policy off the UI goroutine.
+func sweepArchive(s *store.Store, p store.ArchivePolicy) tea.Cmd {
+	return func() tea.Msg {
+		archived, deleted, err := s.ApplyArchivePolicy(p)
+		return archiveSweptMsg{archived: archived, deleted: deleted, err: err}
+	}
+}
+
+// sweepSummary describes a finished archive sweep for the footer.
+func sweepSummary(archived, deleted int) string {
+	var parts []string
+	if archived > 0 {
+		parts = append(parts, fmt.Sprintf("%d bookmark(s) archived", archived))
+	}
+	if deleted > 0 {
+		parts = append(parts, fmt.Sprintf("%d archived bookmark(s) deleted", deleted))
+	}
+	return strings.Join(parts, ", ")
 }
 
 func loadBookmarks(s *store.Store) tea.Cmd {

@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
+	"strings"
 
 	"github.com/spf13/viper"
 )
@@ -13,19 +15,30 @@ import (
 type AppConfig struct {
 	DBPath        string `mapstructure:"db_path"`
 	DropboxAppKey string `mapstructure:"dropbox_app_key"`
-	// DisableAutoArchive turns off automatic archiving of stale bookmarks on
-	// TUI startup. Defaults to false (auto-archiving enabled).
-	DisableAutoArchive bool `mapstructure:"disable_auto_archive"`
+	// AutoArchiveDays is how many days old a bookmark must be before it is
+	// archived on TUI startup. 0 (the default) turns automatic archiving off,
+	// and with it the deletion of archived bookmarks.
+	AutoArchiveDays int `mapstructure:"auto_archive_days"`
+	// ArchiveDeleteDays is how many days a bookmark stays in the archive
+	// before it is deleted. 0 means archived bookmarks are never deleted.
+	// Only applies when AutoArchiveDays is set. Defaults to 365.
+	ArchiveDeleteDays int `mapstructure:"archive_delete_days"`
 	// DesktopHotkey is the global shortcut that toggles the cairn-desktop
 	// popup, e.g. "CmdOrCtrl+Shift+Space". Empty uses the app's default;
 	// "off" disables the shortcut.
 	DesktopHotkey string `mapstructure:"desktop_hotkey"`
 }
 
+// DefaultArchiveDeleteDays is the default for archive_delete_days.
+const DefaultArchiveDeleteDays = 365
+
 // Manager handles configuration loading and resolution using viper.
 type Manager struct {
 	v      *viper.Viper
 	config *AppConfig
+	// warnings collects problems with individual settings that were replaced
+	// by their defaults during Load.
+	warnings []string
 }
 
 // NewManager creates a new configuration manager.
@@ -142,7 +155,8 @@ func (m *Manager) Load(configPath string, cliDBFlag string) error {
 	// Set defaults
 	m.v.SetDefault("db_path", DefaultDBPath())
 	m.v.SetDefault("dropbox_app_key", "")
-	m.v.SetDefault("disable_auto_archive", false)
+	m.v.SetDefault("auto_archive_days", 0)
+	m.v.SetDefault("archive_delete_days", DefaultArchiveDeleteDays)
 	m.v.SetDefault("desktop_hotkey", "")
 
 	// Add config path
@@ -173,7 +187,8 @@ func (m *Manager) Load(configPath string, cliDBFlag string) error {
 	// Map environment variable names
 	_ = m.v.BindEnv("db_path", "CAIRN_DB_PATH")
 	_ = m.v.BindEnv("dropbox_app_key", "CAIRN_DROPBOX_APP_KEY")
-	_ = m.v.BindEnv("disable_auto_archive", "CAIRN_DISABLE_AUTO_ARCHIVE")
+	_ = m.v.BindEnv("auto_archive_days", "CAIRN_AUTO_ARCHIVE_DAYS")
+	_ = m.v.BindEnv("archive_delete_days", "CAIRN_ARCHIVE_DELETE_DAYS")
 	_ = m.v.BindEnv("desktop_hotkey", "CAIRN_DESKTOP_HOTKEY")
 
 	// Read config file (ignore error if not found)
@@ -190,6 +205,12 @@ func (m *Manager) Load(configPath string, cliDBFlag string) error {
 		m.v.Set("db_path", cliDBFlag)
 	}
 
+	// Replace unusable auto-archive values with their defaults so a typo
+	// doesn't stop cairn from starting.
+	m.warnings = nil
+	m.sanitizeDays("auto_archive_days", 0)
+	m.sanitizeDays("archive_delete_days", DefaultArchiveDeleteDays)
+
 	// Unmarshal into struct
 	m.config = &AppConfig{}
 	if err := m.v.Unmarshal(m.config); err != nil {
@@ -204,12 +225,48 @@ func (m *Manager) Get() *AppConfig {
 	if m.config == nil {
 		// Return defaults if Load was never called
 		return &AppConfig{
-			DBPath:             DefaultDBPath(),
-			DropboxAppKey:      "",
-			DisableAutoArchive: false,
+			DBPath:            DefaultDBPath(),
+			ArchiveDeleteDays: DefaultArchiveDeleteDays,
 		}
 	}
 	return m.config
+}
+
+// Warnings returns problems found in individual settings during Load. Each
+// affected setting was replaced by its default.
+func (m *Manager) Warnings() []string {
+	return m.warnings
+}
+
+// sanitizeDays replaces key with def when its value is not a whole number of
+// days (0 or more).
+func (m *Manager) sanitizeDays(key string, def int) {
+	raw := m.v.Get(key)
+	if n, ok := toInt(raw); ok && n >= 0 {
+		return
+	}
+	m.warnings = append(m.warnings, fmt.Sprintf("%s: %v is not a whole number of days (0 or more); using %d", key, raw, def))
+	m.v.Set(key, def)
+}
+
+// toInt converts a config value (int from defaults, float64 from JSON,
+// string from the environment) to an int.
+func toInt(v interface{}) (int, bool) {
+	switch n := v.(type) {
+	case int:
+		return n, true
+	case int64:
+		return int(n), true
+	case float64:
+		if n != float64(int(n)) {
+			return 0, false
+		}
+		return int(n), true
+	case string:
+		i, err := strconv.Atoi(strings.TrimSpace(n))
+		return i, err == nil
+	}
+	return 0, false
 }
 
 // GetString returns a string configuration value.

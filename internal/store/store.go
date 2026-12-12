@@ -58,7 +58,10 @@ func Open(path string) (*Store, error) {
 		return nil, fmt.Errorf("create data directory: %w", err)
 	}
 
-	db, err := sql.Open("sqlite", path)
+	// busy_timeout makes a writer wait for a concurrent write (for example the
+	// TUI's background archive sweep) instead of failing with SQLITE_BUSY. It
+	// is set in the DSN so every pooled connection gets it.
+	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)")
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)
 	}

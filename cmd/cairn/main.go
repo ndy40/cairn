@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/ndy40/cairn/internal/config"
+	"github.com/ndy40/cairn/internal/store"
 )
 
 //go:embed text
@@ -88,6 +89,10 @@ func main() {
 		fatalf(3, "failed to load configuration: %v", err)
 	}
 
+	for _, w := range cfgManager.Warnings() {
+		_, _ = fmt.Fprintf(os.Stderr, "warning: config %s\n", w)
+	}
+
 	// Get the resolved configuration.
 	appCfg := cfgManager.Get()
 	resolvedDB := appCfg.DBPath
@@ -99,7 +104,10 @@ func main() {
 		// No subcommand — launch TUI (auto-sync happens inside runTUI path).
 		checkFirstRunSync()
 		backgroundSyncPull()
-		runTUI(resolvedDB, appCfg.DisableAutoArchive)
+		runTUI(resolvedDB, store.ArchivePolicy{
+			ArchiveAfterDays: appCfg.AutoArchiveDays,
+			DeleteAfterDays:  appCfg.ArchiveDeleteDays,
+		})
 		return
 	}
 

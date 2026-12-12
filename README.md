@@ -184,7 +184,8 @@ All keys are optional. Example:
 |-------------------|---------------------------|----------|--------------------------------------|
 | `db_path`         | `CAIRN_DB_PATH`           | `--db`   | Path to the SQLite bookmark database |
 | `dropbox_app_key` | `CAIRN_DROPBOX_APP_KEY`   | —        | Dropbox app key for sync             |
-| `disable_auto_archive` | `CAIRN_DISABLE_AUTO_ARCHIVE` | — | Set to `true` to stop auto-archiving stale bookmarks |
+| `auto_archive_days` | `CAIRN_AUTO_ARCHIVE_DAYS` | — | Archive bookmarks this many days old on TUI startup; `0` (default) turns auto-archiving off |
+| `archive_delete_days` | `CAIRN_ARCHIVE_DELETE_DAYS` | — | Delete bookmarks archived this many days ago (default `365`); `0` keeps them forever |
 | `desktop_hotkey`  | `CAIRN_DESKTOP_HOTKEY`    | —        | Global shortcut for the desktop app window (default `CmdOrCtrl+Shift+Space`; `off` disables it) |
 
 Run `cairn config` to see the resolved configuration values.
