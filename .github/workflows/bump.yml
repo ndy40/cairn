@@ -4,6 +4,19 @@ on:
   push:
     branches:
       - main
+  # Manual run, e.g. to cut v1.0.0: Actions → Bump Version → Run workflow on
+  # main, or `gh workflow run bump.yml -f level=major`.
+  workflow_dispatch:
+    inputs:
+      level:
+        description: "Version bump: auto follows the commits since the last tag"
+        type: choice
+        options:
+          - auto
+          - major
+          - minor
+          - patch
+        default: auto
 
 permissions:
   contents: write
@@ -11,7 +24,12 @@ permissions:
 jobs:
   bump:
     name: Bump version
-    if: ${{ !startsWith(github.event.head_commit.message, 'chore(version):') }}
+    # Push runs skip the version commit itself; manual runs only bump main.
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch'
+          && github.ref == 'refs/heads/main'
+          || github.event_name == 'push'
+          && !startsWith(github.event.head_commit.message, 'chore(version):') }}
     runs-on: ubuntu-latest
     steps:
       - name: Validate release token
@@ -30,10 +48,11 @@ jobs:
 
       - uses: cocogitto/cocogitto-action@v4
         id: cog
-        continue-on-error: true
+        # Push runs tolerate "nothing to bump"; a manual run should fail loudly.
+        continue-on-error: ${{ github.event_name != 'workflow_dispatch' }}
         with:
           command: bump
-          args: --auto
+          args: ${{ github.event_name == 'workflow_dispatch' && format('--{0}', inputs.level) || '--auto' }}
 
       - name: Push version commit and tag
         if: steps.cog.outcome == 'success'
